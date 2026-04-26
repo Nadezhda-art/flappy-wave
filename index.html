@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>🦊 Вейв: Полёт Фенека</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        body {
+            background: #0a0a12;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            overflow: hidden;
+        }
+
+        #gameWrapper {
+            position: relative;
+            width: 100%;
+            max-width: 420px;
+            height: 100vh;
+            max-height: 800px;
+            background: #0f172a;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 10px 40px rgba(0, 200, 255, 0.25);
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #scoreContainer {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        #score {
+            color: #fff;
+            font-size: 44px;
+            font-weight: 800;
+            text-shadow: 0 0 12px rgba(0, 212, 255, 0.9), 0 3px 6px rgba(0,0,0,0.6);
+            transition: transform 0.15s;
+            display: inline-block;
+        }
+
+        .screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(10, 15, 30, 0.88);
+            backdrop-filter: blur(8px);
+            z-index: 20;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease, transform 0.3s ease;
+            transform: scale(0.95);
+            border-radius: 16px;
+            padding: 20px;
+        }
+
+        .screen.active {
+            opacity: 1;
+            pointer-events: auto;
+            transform: scale(1);
+        }
+
+        .screen h1, .screen h2 {
+            color: #ffd700;
+            font-size: 28px;
+            margin-bottom: 10px;
+            text-shadow: 0 0 12px rgba(255, 215, 0, 0.7);
+            text-align: center;
+        }
+
+        .screen p {
+            color: #94a3b8;
+            font-size: 15px;
+            margin-bottom: 20px;
+            text-align: center;
+            line-height: 1.5;
+            max-width: 300px;
+        }
+
+        .btn {
+            background: linear-gradient(135deg, #06b6d4, #8b5cf6);
+            color: white;
+            border: none;
+            padding: 14px 32px;
+            font-size: 17px;
+            font-weight: 600;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(6, 182, 212, 0.4);
+            transition: transform 0.15s, box-shadow 0.15s;
+            letter-spacing: 0.5px;
+        }
+
+        .btn:active {
+            transform: scale(0.96);
+        }
+
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        @media (max-height: 600px) {
+            .screen h1, .screen h2 { font-size: 24px; }
+            .screen p { font-size: 14px; margin-bottom: 16px; }
+            .btn { padding: 12px 28px; font-size: 16px; }
+            #score { font-size: 36px; }
+        }
+    </style>
+</head>
+<body>
+    <div id="gameWrapper">
+        <canvas id="gameCanvas"></canvas>
+        <div id="scoreContainer">
+            <div id="score">0</div>
+        </div>
+
+        <div id="startScreen" class="screen active">
+            <h1>🦊 Вейв: Полёт Фенека</h1>
+            <p>Помоги Вейву парить между труб!<br>Нажимай в любом месте, чтобы махать ушами.<br>🦋 Собирай бабочек для дополнительных очков!</p>
+            <button class="btn" id="startBtn">Начать игру</button>
+        </div>
+
+        <div id="gameOverScreen" class="screen">
+            <h2>Игра окончена</h2>
+            <div id="finalScore" style="color:#fff; font-size:38px; font-weight:bold; margin:10px 0;">0</div>
+            <p id="bestScore">Лучший результат: 0</p>
+            <button class="btn" id="restartBtn">Играть снова</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+        const finalScoreEl = document.getElementById('finalScore');
+        const bestScoreEl = document.getElementById('bestScore');
+
+        const GAME_WIDTH = 420;
+        const GAME_HEIGHT = 800;
+        canvas.width = GAME_WIDTH;
+        canvas.height = GAME_HEIGHT;
+
+        let gameState = 'start';
+        let score = 0;
+        let bestScore = parseInt(localStorage.getItem('flappyFennecWaveBest') || '0');
+        let frameCount = 0;
+        let isRestarting = false;
+
+        // 🔧 Настройки сложности (сделано легче)
+        const GRAVITY = 0.38;
+        const FLAP_STRENGTH = -6.8;
+        const MAX_FALL_SPEED = 9;
+        const PIPE_WIDTH = 42;      // Уже
+        const PIPE_GAP = 225;       // Больше просвет
+        const PIPE_SPEED = 2.2;     // Медленнее
+        const PIPE_INTERVAL = 160;  // Реже появляются
+
+        let pipes = [];
+        let butterflies = [];
+        let particles = [];
+        let floatingTexts = [];
+
+        const fennec = {
+            x: GAME_WIDTH * 0.28,
+            y: GAME_HEIGHT / 2,
+            velocity: 0,
+            flapAngle: 0,
+            flapTimer: 0,
+            rotation: 0
+        };
+
+        const COLORS = {
+            sand: '#E8B86D', sandLight: '#F5D5A0', sandDark: '#C4944A',
+            white: '#FFF8F0', earInner: '#FFB6C1', nose: '#2C2C2C',
+            collar: '#4A90D9', gem: '#00D4FF', pipe: '#4CAF50',
+            pipeDark: '#388E3C', pipeHighlight: '#81C784', ground: '#2C3E50'
+        };
+
+        function resetGame() {
+            fennec.y = GAME_HEIGHT / 2;
+            fennec.velocity = 0;
+            fennec.rotation = 0;
+            fennec.flapAngle = 0;
+            fennec.flapTimer = 0;
+            score = 0;
+            pipes = [];
+            butterflies = [];
+            particles = [];
+            floatingTexts = [];
+            frameCount = 0;
+            scoreEl.textContent = '0';
+            scoreEl.style.transform = 'scale(1)';
+        }
+
+        function flap() {
+            if (gameState === 'playing') {
+                fennec.velocity = FLAP_STRENGTH;
+                fennec.flapTimer = 14;
+
+                for (let i = 0; i < 6; i++) {
+                    particles.push({
+                        x: fennec.x + (Math.random() - 0.5) * 25,
+                        y: fennec.y + 20,
+                        vx: Math.random() * 2 - 1,
+                        vy: Math.random() * 2 + 1,
+                        life: 30 + Math.random() * 20,
+                        maxLife: 50,
+                        size: 2 + Math.random() * 4,
+                        hue: 185 + Math.random() * 35
+                    });
+                }
+            }
+        }
+
+        // Input
+        canvas.addEventListener('mousedown', (e) => { e.preventDefault(); flap(); });
+        canvas.addEventListener('touchend', (e) => { e.preventDefault(); flap(); }, { passive: false });
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); flap(); }
+        });
+
+        function startGame() {
+            if (gameState !== 'start') return;
+            gameState = 'playing';
+            startScreen.classList.remove('active');
+            resetGame();
+        }
+
+        function restartGame() {
+            if (isRestarting || gameState !== 'gameover') return;
+            isRestarting = true;
+            restartBtn.disabled = true;
+
+            setTimeout(() => {
+                gameState = 'playing';
+                gameOverScreen.classList.remove('active');
+                resetGame();
+                isRestarting = false;
+                restartBtn.disabled = false;
+            }, 300);
+        }
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', restartGame);
+
+        // 🎨 Отрисовка Вейва
+        function drawFennec(x, y) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(fennec.rotation);
+
+            const glowSize = 32 + Math.sin(frameCount * 0.06) * 6;
+            const grd = ctx.createRadialGradient(0, 15, 5, 0, 15, glowSize);
+            grd.addColorStop(0, 'rgba(0, 212, 255, 0.5)');
+            grd.addColorStop(1, 'rgba(0, 100, 255, 0)');
+            ctx.fillStyle = grd;
+            ctx.beginPath();
+            ctx.ellipse(0, 18, 38, 12, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = 'rgba(0, 200, 255, 0.25)';
+            ctx.strokeStyle = 'rgba(0, 212, 255, 0.7)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.ellipse(0, 12, 26, 7, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = COLORS.sand;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 20, 16, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = COLORS.white;
+            ctx.beginPath();
+            ctx.ellipse(0, 5, 12, 9, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = COLORS.sand;
+            ctx.beginPath();
+            ctx.ellipse(0, -16, 15, 12, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = COLORS.white;
+            ctx.beginPath();
+            ctx.ellipse(0, -14, 9, 7, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            const earFlap = fennec.flapAngle;
+            ctx.save();
+            ctx.rotate(-0.15 + earFlap * 0.35);
+            ctx.fillStyle = COLORS.sand;
+            ctx.beginPath();
+            ctx.moveTo(-11, -25);
+            ctx.lineTo(-20, -58);
+            ctx.lineTo(-2, -28);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = COLORS.earInner;
+            ctx.beginPath();
+            ctx.moveTo(-10, -28);
+            ctx.lineTo(-16, -50);
+            ctx.lineTo(-4, -30);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            ctx.rotate(0.15 - earFlap * 0.35);
+            ctx.fillStyle = COLORS.sand;
+            ctx.beginPath();
+            ctx.moveTo(11, -25);
+            ctx.lineTo(20, -58);
+            ctx.lineTo(2, -28);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = COLORS.earInner;
+            ctx.beginPath();
+            ctx.moveTo(10, -28);
+            ctx.lineTo(16, -50);
+            ctx.lineTo(4, -30);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            ctx.strokeStyle = COLORS.nose;
+            ctx.lineWidth = 2.2;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.arc(-6, -18, 4, 0.2, Math.PI - 0.2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(6, -18, 4, 0.2, Math.PI - 0.2);
+            ctx.stroke();
+
+            ctx.fillStyle = COLORS.nose;
+            ctx.beginPath();
+            ctx.ellipse(0, -13, 2.8, 2, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = COLORS.nose;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(0, -10, 5, 0.15, Math.PI - 0.15);
+            ctx.stroke();
+
+            ctx.strokeStyle = COLORS.collar;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.ellipse(0, -4, 11, 3.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            const gemGlow = 0.6 + Math.sin(frameCount * 0.1) * 0.4;
+            ctx.fillStyle = `rgba(0, 212, 255, ${gemGlow})`;
+            ctx.beginPath();
+            ctx.arc(0, -1, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.7)';
+            ctx.beginPath();
+            ctx.arc(0, -2.5, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = COLORS.sandDark;
+            ctx.beginPath();
+            ctx.moveTo(-16, 4);
+            ctx.quadraticCurveTo(-28, 0, -32, -7);
+            ctx.quadraticCurveTo(-35, -13, -28, -10);
+            ctx.quadraticCurveTo(-23, -7, -14, 1);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = COLORS.white;
+            ctx.beginPath();
+            ctx.ellipse(-30, -8, 5.5, 3.5, -0.4, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        function drawPipe(pipe) {
+            const topH = pipe.topHeight;
+            const bottomY = topH + PIPE_GAP;
+            const bottomH = GAME_HEIGHT - bottomY - 20;
+
+            const grad = ctx.createLinearGradient(pipe.x, 0, pipe.x + PIPE_WIDTH, 0);
+            grad.addColorStop(0, COLORS.pipeDark);
+            grad.addColorStop(0.3, COLORS.pipe);
+            grad.addColorStop(0.7, COLORS.pipeHighlight);
+            grad.addColorStop(1, COLORS.pipe);
+
+            ctx.fillStyle = grad;
+            ctx.fillRect(pipe.x, 0, PIPE_WIDTH, topH);
+            ctx.fillRect(pipe.x, bottomY, PIPE_WIDTH, bottomH);
+
+            ctx.fillStyle = COLORS.pipeDark;
+            ctx.fillRect(pipe.x - 4, topH - 18, PIPE_WIDTH + 8, 18);
+            ctx.fillRect(pipe.x - 4, bottomY, PIPE_WIDTH + 8, 18);
+            ctx.fillStyle = COLORS.pipeHighlight;
+            ctx.fillRect(pipe.x - 4, topH - 18, PIPE_WIDTH + 8, 3);
+            ctx.fillRect(pipe.x - 4, bottomY, PIPE_WIDTH + 8, 3);
+
+            ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(pipe.x, 0, PIPE_WIDTH, topH);
+            ctx.strokeRect(pipe.x, bottomY, PIPE_WIDTH, bottomH);
+        }
+
+        function drawButterfly(b) {
+            if (b.collected) return;
+            ctx.save();
+            ctx.translate(b.x, b.y);
+            const wingOpen = Math.abs(Math.sin(b.wingPhase)) * 0.6 + 0.4;
+            
+            // Glow
+            ctx.shadowColor = 'rgba(255, 200, 50, 0.6)';
+            ctx.shadowBlur = 8;
+
+            // Left wing
+            ctx.fillStyle = '#FF9ECD';
+            ctx.beginPath();
+            ctx.ellipse(-7, 0, 8 * wingOpen, 11, -0.2, 0, Math.PI * 2);
+            ctx.fill();
+            // Right wing
+            ctx.fillStyle = '#A890FF';
+            ctx.beginPath();
+            ctx.ellipse(7, 0, 8 * wingOpen, 11, 0.2, 0, Math.PI * 2);
+            ctx.fill();
+            // Body
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#1E293B';
+            ctx.fillRect(-2, -5, 4, 10);
+            // Antennae
+            ctx.strokeStyle = '#1E293B';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(-1, -5);
+            ctx.quadraticCurveTo(-5, -10, -3, -12);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(1, -5);
+            ctx.quadraticCurveTo(5, -10, 3, -12);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function update() {
+            frameCount++;
+
+            if (gameState === 'playing') {
+                fennec.velocity += GRAVITY;
+                fennec.velocity = Math.min(fennec.velocity, MAX_FALL_SPEED);
+                fennec.y += fennec.velocity;
+                fennec.rotation = Math.max(-0.35, Math.min(fennec.velocity * 0.04, 0.55));
+
+                if (fennec.flapTimer > 0) {
+                    fennec.flapAngle = Math.sin(fennec.flapTimer * 0.45) * 1.15;
+                    fennec.flapTimer--;
+                } else {
+                    fennec.flapAngle *= 0.88;
+                }
+
+                // Spawn pipes
+                if (frameCount % PIPE_INTERVAL === 0) {
+                    const minH = 90;
+                    const maxH = GAME_HEIGHT - PIPE_GAP - minH - 50;
+                    const topHeight = minH + Math.random() * (maxH - minH);
+                    pipes.push({ x: GAME_WIDTH, topHeight, passed: false });
+
+                    // Spawn butterfly in gap (70% chance)
+                    if (Math.random() < 0.75) {
+                        butterflies.push({
+                            x: GAME_WIDTH + 40,
+                            y: topHeight + 35 + Math.random() * (PIPE_GAP - 70),
+                            collected: false,
+                            wingPhase: Math.random() * Math.PI,
+                            floatOffset: Math.random() * Math.PI * 2
+                        });
+                    }
+                }
+
+                // Update pipes
+                for (let i = pipes.length - 1; i >= 0; i--) {
+                    pipes[i].x -= PIPE_SPEED;
+                    if (!pipes[i].passed && pipes[i].x + PIPE_WIDTH < fennec.x) {
+                        pipes[i].passed = true;
+                        score++;
+                        scoreEl.textContent = score;
+                        scoreEl.style.transform = 'scale(1.12)';
+                        setTimeout(() => scoreEl.style.transform = 'scale(1)', 100);
+                    }
+                    if (pipes[i].x + PIPE_WIDTH + 10 < 0) pipes.splice(i, 1);
+                }
+
+                // Update butterflies
+                for (let i = butterflies.length - 1; i >= 0; i--) {
+                    const b = butterflies[i];
+                    if (b.collected) {
+                        butterflies.splice(i, 1);
+                        continue;
+                    }
+                    b.x -= PIPE_SPEED;
+                    b.wingPhase += 0.18;
+                    b.y += Math.sin(frameCount * 0.04 + b.floatOffset) * 0.4;
+                    if (b.x < -40) butterflies.splice(i, 1);
+
+                    // Collection check
+                    const dx = fennec.x - b.x;
+                    const dy = fennec.y - b.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist < 24) {
+                        b.collected = true;
+                        score++;
+                        scoreEl.textContent = score;
+                        scoreEl.style.transform = 'scale(1.12)';
+                        setTimeout(() => scoreEl.style.transform = 'scale(1)', 100);
+                        
+                        floatingTexts.push({ x: b.x, y: b.y - 10, text: '+1 🦋', life: 40, maxLife: 40 });
+                        for (let k = 0; k < 8; k++) {
+                            particles.push({
+                                x: b.x, y: b.y,
+                                vx: (Math.random() - 0.5) * 4,
+                                vy: (Math.random() - 0.5) * 4,
+                                life: 25, maxLife: 25,
+                                size: 2 + Math.random() * 3,
+                                hue: 40 + Math.random() * 20
+                            });
+                        }
+                    }
+                }
+
+                // Update particles
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.x += p.vx; p.y += p.vy; p.vy += 0.05;
+                    p.life--;
+                    if (p.life <= 0) particles.splice(i, 1);
+                }
+
+                // Update floating texts
+                for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                    const ft = floatingTexts[i];
+                    ft.y -= 1.2;
+                    ft.life--;
+                    if (ft.life <= 0) floatingTexts.splice(i, 1);
+                }
+
+                // Collision
+                const fL = fennec.x - 16, fR = fennec.x + 16, fT = fennec.y - 45, fB = fennec.y + 10;
+                let hit = false;
+                if (fB > GAME_HEIGHT - 20 || fT < 0) hit = true;
+                else {
+                    for (const pipe of pipes) {
+                        const pL = pipe.x - 4, pR = pipe.x + PIPE_WIDTH + 4;
+                        const gapT = pipe.topHeight, gapB = pipe.topHeight + PIPE_GAP;
+                        if (fR > pL && fL < pR && (fT < gapT || fB > gapB)) { hit = true; break; }
+                    }
+                }
+                if (hit) triggerGameOver();
+            }
+
+            // DRAW
+            const bg = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
+            bg.addColorStop(0, '#0f172a');
+            bg.addColorStop(0.5, '#1e293b');
+            bg.addColorStop(1, '#334155');
+            ctx.fillStyle = bg;
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            // Stars
+            for (let i = 0; i < 50; i++) {
+                const sx = (i * 41 + frameCount * 0.12) % GAME_WIDTH;
+                const sy = (i * 67) % (GAME_HEIGHT - 60);
+                const ss = 0.7 + Math.sin(frameCount * 0.02 + i) * 0.5;
+                ctx.fillStyle = `rgba(255,255,255,${0.4 + Math.sin(i + frameCount*0.01)*0.25})`;
+                ctx.beginPath(); ctx.arc(sx, sy, ss, 0, Math.PI*2); ctx.fill();
+            }
+
+            for (const pipe of pipes) drawPipe(pipe);
+            for (const b of butterflies) drawButterfly(b);
+
+            const groundH = 20;
+            const gGrd = ctx.createLinearGradient(0, GAME_HEIGHT - groundH, 0, GAME_HEIGHT);
+            gGrd.addColorStop(0, COLORS.ground);
+            gGrd.addColorStop(1, '#0f172a');
+            ctx.fillStyle = gGrd;
+            ctx.fillRect(0, GAME_HEIGHT - groundH, GAME_WIDTH, groundH);
+            ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(0, GAME_HEIGHT - groundH); ctx.lineTo(GAME_WIDTH, GAME_HEIGHT - groundH); ctx.stroke();
+
+            for (const p of particles) {
+                const a = p.life / p.maxLife;
+                ctx.fillStyle = `hsla(${p.hue}, 90%, 75%, ${a})`;
+                ctx.beginPath(); ctx.arc(p.x, p.y, p.size * a, 0, Math.PI * 2); ctx.fill();
+            }
+
+            ctx.font = 'bold 16px sans-serif';
+            ctx.textAlign = 'center';
+            for (const ft of floatingTexts) {
+                const a = ft.life / ft.maxLife;
+                ctx.fillStyle = `rgba(255, 255, 255, ${a})`;
+                ctx.fillText(ft.text, ft.x, ft.y);
+            }
+
+            drawFennec(fennec.x, fennec.y);
+            requestAnimationFrame(update);
+        }
+
+        function triggerGameOver() {
+            if (gameState !== 'playing') return;
+            gameState = 'gameover';
+            if (score > bestScore) {
+                bestScore = score;
+                localStorage.setItem('flappyFennecWaveBest', String(bestScore));
+            }
+            finalScoreEl.textContent = score;
+            bestScoreEl.textContent = `Лучший результат: ${bestScore}`;
+            gameOverScreen.classList.add('active');
+        }
+
+        update();
+    </script>
+</body>
+</html>
